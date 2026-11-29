@@ -4,8 +4,9 @@ import { promisify } from "node:util";
 import { Client } from "pg";
 import { expect, test, type Page } from "@playwright/test";
 
+import { signInWithPhone } from "./phone-sign-in";
+
 const execFileAsync = promisify(execFile);
-const password = "A-strong-e2e-password-123!";
 const storageEnvironment = {
   ASSET_STORAGE_DRIVER: "s3",
   ASSET_STORAGE_VERSIONING: "disabled",
@@ -26,14 +27,7 @@ function emailFor(testName: string): string {
 }
 
 async function signUp(page: Page, email: string, locale: "en" | "fa"): Promise<void> {
-  await page.goto("/" + locale + "/sign-up");
-  await page.getByLabel(locale === "en" ? "Name" : "نام").fill("Asset Creator");
-  await page.getByLabel(locale === "en" ? "Email address" : "نشانی ایمیل").fill(email);
-  await page.getByLabel(locale === "en" ? "Password" : "رمز عبور").fill(password);
-  await page
-    .getByRole("button", { name: locale === "en" ? "Create account" : "ساخت حساب" })
-    .click();
-  await expect(page).toHaveURL(new RegExp("/" + locale + "/dashboard$"));
+  await signInWithPhone(page, { email, locale });
 }
 
 async function createContentFixture(email: string): Promise<string> {

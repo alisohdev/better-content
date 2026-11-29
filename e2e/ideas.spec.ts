@@ -1,25 +1,16 @@
 import { Client } from "pg";
 import { expect, test, type Page } from "@playwright/test";
 
-const password = "e2e-password-123";
+import { signInWithPhone } from "./phone-sign-in";
+
 const e2eProviderScenarioCookie = "better-content-e2e-provider-scenario";
-let nextE2eClientIp = 0;
 
 function emailFor(testName: string): string {
   return `${testName}-${crypto.randomUUID()}@example.test`;
 }
 
 async function signUp(page: Page, email: string, locale: "en" | "fa" = "en"): Promise<void> {
-  const english = locale === "en";
-  nextE2eClientIp = (nextE2eClientIp % 254) + 1;
-  await page.setExtraHTTPHeaders({ "x-forwarded-for": `192.0.2.${nextE2eClientIp}` });
-
-  await page.goto(`/${locale}/sign-up`);
-  await page.getByLabel(english ? "Name" : "نام").fill("Ideas Creator");
-  await page.getByLabel(english ? "Email address" : "نشانی ایمیل").fill(email);
-  await page.getByLabel(english ? "Password" : "رمز عبور").fill(password);
-  await page.getByRole("button", { name: english ? "Create account" : "ایجاد حساب" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
+  await signInWithPhone(page, { email, locale });
 }
 
 async function createReadyContentDna(page: Page): Promise<void> {

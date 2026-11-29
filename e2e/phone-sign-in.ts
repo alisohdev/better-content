@@ -1,0 +1,92 @@
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+
+import { expect, type Page } from "@playwright/test";
+import { Client } from "pg";
+
+import { getE2eDatabaseUrl } from "../src/db/e2e-environment";
+
+let nextPhoneSuffix = 100_000_000;
+let nextClientIp = 20;
+
+const labels = {
+  en: { phone: "Mobile number", code: "One-time code", send: "Send code", verify: "Sign in" },
+  fa: { phone: "شماره همراه", code: "کد یک‌بارمصرف", send: "ارسال کد", verify: "ورود" },
+} as const;
+
+export function nextPhone(): string {
+  nextPhoneSuffix += 1;
+  return "09" + String(nextPhoneSuffix).padStart(9, "0");
+}
+
+export function canonicalPhone(localPhone: string): string {
+  return "+98" + localPhone.slice(1);
+}
+
+export async function signInWithPhone(
+  page: Page,
+  options: Readonly<{ email?: string; locale?: "en" | "fa"; localPhone?: string }>,
+): Promise<string> {
+  const locale = options.locale ?? "en";
+  const localPhone = options.localPhone ?? nextPhone();
+  const copy = labels[locale];
+  nextClientIp = (nextClientIp % 200) + 21;
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": `192.0.2.${nextClientIp}` });
+  await page.goto(`/${locale}/sign-in`);
+  await page.getByLabel(copy.phone).fill(localPhone);
+  await page.getByRole("button", { name: copy.send }).click();
+  await page.getByLabel(copy.code).fill(await readMockCode(localPhone));
+  await page.getByRole("button", { name: copy.verify }).click();
+  await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
+  if (options.email && !options.localPhone) {
+    await assignEmail(localPhone, options.email);
+  }
+  return localPhone;
+}
+
+export async function clearMockCode(localPhone: string): Promise<void> {
+  const directory = process.env.OTP_MOCK_DIR;
+  if (!directory) {
+    throw new Error("OTP_MOCK_DIR is required to read the development one-time code.");
+  }
+  await rm(join(directory, canonicalPhone(localPhone).slice(1)), { force: true });
+}
+
+export async function readMockCode(localPhone: string): Promise<string> {
+  const directory = process.env.OTP_MOCK_DIR;
+  if (!directory) {
+    throw new Error("OTP_MOCK_DIR is required to read the development one-time code.");
+  }
+  const file = join(directory, canonicalPhone(localPhone).slice(1));
+  await expect.poll(async () => readFile(file, "utf8").catch(() => "")).not.toEqual("");
+  return (await readFile(file, "utf8")).trim();
+}
+
+export async function agePhoneChallenges(localPhone: string): Promise<void> {
+  const client = new Client({ connectionString: getE2eDatabaseUrl(process.env) });
+  await client.connect();
+  try {
+    await client.query(
+      `UPDATE otp_challenges SET created_at = created_at - interval '2 minutes' WHERE phone = $1`,
+      [canonicalPhone(localPhone)],
+    );
+  } finally {
+    await client.end();
+  }
+}
+
+async function assignEmail(localPhone: string, email: string): Promise<void> {
+  const client = new Client({ connectionString: getE2eDatabaseUrl(process.env) });
+  await client.connect();
+  try {
+    const updated = await client.query(`UPDATE "user" SET email = $1 WHERE phone = $2`, [
+      email,
+      canonicalPhone(localPhone),
+    ]);
+    if (updated.rowCount !== 1) {
+      throw new Error("The phone sign-in did not create the expected user.");
+    }
+  } finally {
+    await client.end();
+  }
+}

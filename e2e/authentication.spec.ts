@@ -1,16 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { agePhoneChallenges, clearMockCode, readMockCode, signInWithPhone } from "./phone-sign-in";
+
 function emailFor(testName: string): string {
   return `${testName}-${crypto.randomUUID()}@example.test`;
 }
 
 async function signUp(page: Page, email: string) {
-  await page.goto("/en/sign-up");
-  await page.getByLabel("Name").fill("E2E Creator");
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill("e2e-password-123");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/en\/dashboard$/);
+  await signInWithPhone(page, { email });
 
   const sessionCookie = (await page.context().cookies()).find(
     (cookie) => cookie.name === "better-auth.session_token",
@@ -26,6 +23,8 @@ async function signUp(page: Page, email: string) {
 test("sign-up provisions a workspace, persists the session, switches locale, and signs out", async ({
   page,
 }) => {
+  await page.goto("/en/sign-up");
+  await expect(page).toHaveURL(/\/en\/sign-in$/);
   await signUp(page, emailFor("sign-up"));
 
   const banner = page.getByRole("banner");
@@ -65,25 +64,21 @@ test("protected routes redirect in English and Persian without a redirect loop",
   await expect(page.getByRole("heading", { name: "خوش برگشتید." })).toBeVisible();
 });
 
-test("an existing user can sign in and invalid credentials show a safe localized error", async ({
-  page,
-}) => {
+test("an existing user can sign in and an invalid code shows a safe error", async ({ page }) => {
   const email = emailFor("sign-in");
-
-  await signUp(page, email);
+  const localPhone = await signInWithPhone(page, { email });
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/en\/sign-in$/);
 
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill("e2e-password-123");
+  await agePhoneChallenges(localPhone);
+  await clearMockCode(localPhone);
+  await page.getByLabel("Mobile number").fill(localPhone);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByLabel("One-time code").fill("000000");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("That code is not valid.", { exact: true })).toBeVisible();
+
+  await page.getByLabel("One-time code").fill(await readMockCode(localPhone));
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/en\/dashboard$/);
-
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill("not-the-right-password");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByText("The email address or password is incorrect.", { exact: true }),
-  ).toBeVisible();
 });

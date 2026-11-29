@@ -1,12 +1,17 @@
-import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { resetE2eDatabase } from "./e2e-database";
 
 const databaseUrl = await resetE2eDatabase(process.env);
 const port = process.env.PLAYWRIGHT_PORT ?? "3100";
+const apiOrigin = "http://127.0.0.1:18080";
+const execFileAsync = promisify(execFile);
 const openAiMock = await startOpenAiMockServer();
 const assetStorageMock = await startAssetStorageMockServer();
 const serverEnvironment = {
@@ -21,6 +26,7 @@ const serverEnvironment = {
   BETTER_CONTENT_E2E: "1",
   BETTER_AUTH_SECRET: "e2e-only-better-auth-secret-that-is-long-enough",
   BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+  BACKEND_HTTP_ORIGIN: apiOrigin,
   NEXT_DIST_DIR: ".next-e2e",
   OPENAI_API_KEY: "e2e-local-mock-key",
   AI_SAFETY_IDENTIFIER_SECRET: "e2e-only-safety-identifier-secret-that-is-long-enough",
@@ -355,8 +361,61 @@ function runNext(arguments_: string[]): Promise<void> {
   });
 }
 
+function apiEnvironment(): NodeJS.ProcessEnv {
+  const otpDirectory = process.env.OTP_MOCK_DIR;
+  if (!otpDirectory) {
+    throw new Error("OTP_MOCK_DIR is required for end-to-end phone sign-in.");
+  }
+  const assetRoot = join(tmpdir(), "better-content-e2e-asset-storage");
+  mkdirSync(otpDirectory, { recursive: true });
+  mkdirSync(assetRoot, { recursive: true });
+  return {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
+    BETTER_AUTH_SECRET: "e2e-only-better-auth-secret-that-is-long-enough",
+    BACKEND_ENV: "development",
+    NODE_ENV: "development",
+    BACKEND_HTTP_ADDR: "127.0.0.1:18080",
+    OTP_MOCK_DIR: otpDirectory,
+    ASSET_STORAGE_DRIVER: "filesystem",
+    ASSET_STORAGE_ROOT: assetRoot,
+  };
+}
+
+async function waitForApi(api: ChildProcess): Promise<void> {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    if (api.exitCode !== null) {
+      throw new Error("The Go API exited before it accepted connections.");
+    }
+    try {
+      const response = await fetch(apiOrigin + "/health/live");
+      if (response.ok) return;
+    } catch {
+      // The API is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("The Go API did not become ready.");
+}
+
+let stopApi = () => {};
+
 try {
-  await runNext(["build"]);
+  const apiBinary = join(
+    tmpdir(),
+    process.platform === "win32" ? "better-content-e2e-api.exe" : "better-content-e2e-api",
+  );
+  await Promise.all([
+    execFileAsync("go", ["-C", "backend", "build", "-o", apiBinary, "./cmd/api"]),
+    runNext(["build"]),
+  ]);
+  const api = spawn(apiBinary, [], { env: apiEnvironment(), stdio: "inherit" });
+  stopApi = () => {
+    if (api.exitCode === null) api.kill();
+  };
+  await waitForApi(api);
 
   const child = spawn(
     process.execPath,
@@ -368,11 +427,13 @@ try {
   );
 
   child.on("error", (error) => {
+    stopApi();
     restoreGeneratedFiles();
     throw error;
   });
 
   child.on("exit", (code, signal) => {
+    stopApi();
     restoreGeneratedFiles();
     void closeOpenAiMock();
     void closeAssetStorageMock();
@@ -381,11 +442,13 @@ try {
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
+      stopApi();
       void closeOpenAiMock().finally(() => child.kill(signal));
       void closeAssetStorageMock();
     });
   }
 } catch (error) {
+  stopApi();
   restoreGeneratedFiles();
   await closeOpenAiMock();
   await closeAssetStorageMock();

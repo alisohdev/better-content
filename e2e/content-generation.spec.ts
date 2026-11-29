@@ -1,23 +1,16 @@
 import { Client } from "pg";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-const password = "e2e-password-123";
+import { signInWithPhone } from "./phone-sign-in";
+
 const contentProviderScenarioCookie = "better-content-e2e-content-script-scenario";
-let nextE2eClientIp = 0;
 
 function emailFor(testName: string): string {
   return `${testName}-${crypto.randomUUID()}@example.test`;
 }
 
 async function signUp(page: Page, email: string): Promise<void> {
-  nextE2eClientIp = (nextE2eClientIp % 254) + 1;
-  await page.setExtraHTTPHeaders({ "x-forwarded-for": `192.0.2.${nextE2eClientIp}` });
-  await page.goto("/en/sign-up");
-  await page.getByLabel("Name").fill("Script Creator");
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/en\/dashboard$/);
+  await signInWithPhone(page, { email });
 }
 
 async function createReadyContentDna(

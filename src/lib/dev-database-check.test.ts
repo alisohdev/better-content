@@ -152,7 +152,7 @@ describe("development database readiness", () => {
         };
       }
 
-      return { rows: [{ count: 19 }] };
+      return { rows: [{ count: 20 }] };
     });
 
     const result = await checkDatabaseReadiness(developmentEnvironment, clientFactory(query));
@@ -180,7 +180,7 @@ describe("development database readiness", () => {
         };
       }
 
-      return { rows: [{ count: 18 }] };
+      return { rows: [{ count: 19 }] };
     });
 
     const result = await checkDatabaseReadiness(developmentEnvironment, clientFactory(query));
