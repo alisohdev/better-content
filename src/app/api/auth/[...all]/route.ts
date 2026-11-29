@@ -1,5 +1,12 @@
-import { toNextJsHandler } from "better-auth/next-js";
+import { NextResponse } from "next/server";
 
-import { auth } from "@/lib/auth/server";
+export function GET() {
+  return NextResponse.json(null, { status: 404, headers: { "cache-control": "no-store" } });
+}
 
-export const { GET, POST } = toNextJsHandler(auth);
+export function POST() {
+  return NextResponse.json(
+    { code: "UNAUTHORIZED" },
+    { status: 401, headers: { "cache-control": "no-store" } },
+  );
+}

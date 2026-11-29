@@ -2387,6 +2387,7 @@ type SessionUser struct {
 	Email openapi_types.Email `json:"email"`
 	Id    string              `json:"id"`
 	Name  string              `json:"name"`
+	Phone string              `json:"phone"`
 }
 
 // SignInRequest defines model for SignInRequest.
@@ -2402,6 +2403,16 @@ type SignUpRequest struct {
 	Password string              `json:"password"`
 }
 
+// StartPhoneOtpRequest defines model for StartPhoneOtpRequest.
+type StartPhoneOtpRequest struct {
+	Phone string `json:"phone"`
+}
+
+// StartPhoneOtpResponse defines model for StartPhoneOtpResponse.
+type StartPhoneOtpResponse struct {
+	ChallengeId string `json:"challengeId"`
+}
+
 // UpdateIdeaDecisionRequest defines model for UpdateIdeaDecisionRequest.
 type UpdateIdeaDecisionRequest struct {
 	NextState       UpdateIdeaDecisionRequestNextState `json:"nextState"`
@@ -2410,6 +2421,12 @@ type UpdateIdeaDecisionRequest struct {
 
 // UpdateIdeaDecisionRequestNextState defines model for UpdateIdeaDecisionRequest.NextState.
 type UpdateIdeaDecisionRequestNextState string
+
+// VerifyPhoneOtpRequest defines model for VerifyPhoneOtpRequest.
+type VerifyPhoneOtpRequest struct {
+	ChallengeId string `json:"challengeId"`
+	Code        string `json:"code"`
+}
 
 // AssetId defines model for AssetId.
 type AssetId = openapi_types.UUID
@@ -2483,6 +2500,12 @@ type GetIdeaLibraryParams struct {
 
 // GetIdeaLibraryParamsStatusFilter defines parameters for GetIdeaLibrary.
 type GetIdeaLibraryParamsStatusFilter string
+
+// StartPhoneOtpJSONRequestBody defines body for StartPhoneOtp for application/json ContentType.
+type StartPhoneOtpJSONRequestBody = StartPhoneOtpRequest
+
+// VerifyPhoneOtpJSONRequestBody defines body for VerifyPhoneOtp for application/json ContentType.
+type VerifyPhoneOtpJSONRequestBody = VerifyPhoneOtpRequest
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignInRequest
@@ -2666,16 +2689,22 @@ func (t *ContentDocument) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// StartPhoneOtp Start a phone one-time-code challenge
+	// (POST /auth/otp/start)
+	StartPhoneOtp(w http.ResponseWriter, r *http.Request)
+	// VerifyPhoneOtp Verify a phone one-time code and start a session
+	// (POST /auth/otp/verify)
+	VerifyPhoneOtp(w http.ResponseWriter, r *http.Request)
 	// GetSession Read and, when due, renew the current session
 	// (GET /auth/session)
 	GetSession(w http.ResponseWriter, r *http.Request)
-	// SignIn Authenticate with email and password
+	// SignIn Email and password sign-in is disabled
 	// (POST /auth/sign-in)
 	SignIn(w http.ResponseWriter, r *http.Request)
 	// SignOut Revoke the current session
 	// (POST /auth/sign-out)
 	SignOut(w http.ResponseWriter, r *http.Request)
-	// SignUp Create an account and start a session
+	// SignUp Email and password sign-up is disabled
 	// (POST /auth/sign-up)
 	SignUp(w http.ResponseWriter, r *http.Request)
 	// GetAssetLibrary Read a paginated Workspace Asset Library
@@ -2787,6 +2816,34 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// StartPhoneOtp operation middleware
+func (siw *ServerInterfaceWrapper) StartPhoneOtp(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartPhoneOtp(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// VerifyPhoneOtp operation middleware
+func (siw *ServerInterfaceWrapper) VerifyPhoneOtp(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.VerifyPhoneOtp(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetSession operation middleware
 func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Request) {
@@ -4112,6 +4169,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/otp/start", wrapper.StartPhoneOtp)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/otp/verify", wrapper.VerifyPhoneOtp)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-up", wrapper.SignUp)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in", wrapper.SignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-out", wrapper.SignOut)

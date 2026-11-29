@@ -1,6 +1,11 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { defineConfig, devices } from "@playwright/test";
 
 import { getE2eDatabaseUrl } from "./src/db/e2e-environment";
+
+process.env.OTP_MOCK_DIR ??= join(tmpdir(), "better-content-e2e-mock-sms");
 
 // Validate before starting a server that can reset test state. The server does
 // the same validation immediately before it connects to PostgreSQL.
@@ -39,6 +44,6 @@ export default defineConfig({
     },
     reuseExistingServer: false,
     url: baseURL,
-    timeout: 120_000,
+    timeout: 240_000,
   },
 });

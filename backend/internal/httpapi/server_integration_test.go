@@ -56,7 +56,6 @@ func TestContentDNARoutesAuthenticateAndPreserveSnapshotContract(t *testing.T) {
 	identityService := identity.NewService(database, "http://localhost:3000", secret, clock.System{}, false)
 	server := httpserver.NewHandler(database, New(identityService, dna.NewService(database), ideas.NewService(database, nil, clock.System{}, nil), content.NewService(database, nil, clock.System{}, nil), content.NewQueueService(database)))
 	userID := ""
-	email := uuid.NewString() + "@example.com"
 	workspaceID := ""
 	t.Cleanup(func() {
 		if workspaceID != "" {
@@ -65,24 +64,14 @@ func TestContentDNARoutesAuthenticateAndPreserveSnapshotContract(t *testing.T) {
 			_, _ = database.ExecContext(context.Background(), `DELETE FROM workspace_members WHERE workspace_id = $1::uuid`, workspaceID)
 			_, _ = database.ExecContext(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
 		}
-		_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+		if userID != "" {
+			_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		}
 	})
-	signUpBody, _ := json.Marshal(transport.SignUpRequest{Name: "DNA API user", Email: openapi_types.Email(email), Password: "secure password 123"})
-	signUpRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/sign-up", bytes.NewReader(signUpBody))
-	signUpRequest.Header.Set("Content-Type", "application/json")
-	signUpRequest.Header.Set("Origin", "http://localhost:3000")
-	signUpResponse := httptest.NewRecorder()
-	server.ServeHTTP(signUpResponse, signUpRequest)
-	if signUpResponse.Code != http.StatusOK {
-		t.Fatalf("sign-up status/body = %d %s", signUpResponse.Code, signUpResponse.Body.String())
-	}
-	cookies := signUpResponse.Result().Cookies()
+	session, cookie := openPhoneSession(t, database, identityService, "09120000001")
+	cookies := []*http.Cookie{cookie}
 	if len(cookies) != 1 {
-		t.Fatalf("sign-up cookies = %d", len(cookies))
-	}
-	var session transport.SessionResponse
-	if err := json.Unmarshal(signUpResponse.Body.Bytes(), &session); err != nil {
-		t.Fatal(err)
+		t.Fatalf("sign-in cookies = %d", len(cookies))
 	}
 	userID = session.User.Id
 	if err := database.QueryRowContext(context.Background(), `SELECT workspace_id::text FROM workspace_members WHERE user_id = $1`, userID).Scan(&workspaceID); err != nil {
@@ -215,7 +204,6 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 			t.Fatalf("unauthenticated %s %s status = %d; body=%s", route.method, route.path, response.Code, response.Body.String())
 		}
 	}
-	email := uuid.NewString() + "@example.com"
 	var workspaceID, userID string
 	t.Cleanup(func() {
 		if workspaceID != "" {
@@ -231,19 +219,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 			_, _ = database.Exec(`DELETE FROM "user" WHERE id = $1`, userID)
 		}
 	})
-	signUpBody, _ := json.Marshal(transport.SignUpRequest{Name: "Asset API user", Email: openapi_types.Email(email), Password: "secure password 123"})
-	signUpRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/sign-up", bytes.NewReader(signUpBody))
-	signUpRequest.Header.Set("Content-Type", "application/json")
-	signUpRequest.Header.Set("Origin", "http://localhost:3000")
-	signUpResponse := httptest.NewRecorder()
-	server.ServeHTTP(signUpResponse, signUpRequest)
-	if signUpResponse.Code != http.StatusOK {
-		t.Fatalf("sign-up status/body = %d %s", signUpResponse.Code, signUpResponse.Body.String())
-	}
-	var session transport.SessionResponse
-	if err := json.Unmarshal(signUpResponse.Body.Bytes(), &session); err != nil {
-		t.Fatal(err)
-	}
+	session, sessionCookie := openPhoneSession(t, database, identityService, "09120000002")
 	userID = session.User.Id
 	if err := database.QueryRow(`SELECT workspace_id::text FROM workspace_members WHERE user_id = $1`, userID).Scan(&workspaceID); err != nil {
 		t.Fatal(err)
@@ -251,7 +227,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 	body, _ := json.Marshal(transport.BeginAssetUploadRequest{
 		MediaType: transport.BeginAssetUploadRequestMediaTypeIMAGE, DisplayName: "A portrait", OriginalFilename: "portrait.png", ExpectedUploadSizeBytes: 512,
 	})
-	response := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/uploads", body, signUpResponse.Result().Cookies()[0])
+	response := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/uploads", body, sessionCookie)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("begin upload status/body = %d %s", response.Code, response.Body.String())
 	}
@@ -270,7 +246,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 		t.Fatalf("Asset workspace = %q, err=%v", storedWorkspaceID, err)
 	}
 	libraryRequest := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces/"+workspaceID+"/assets?status=PENDING&search=portrait", nil)
-	libraryRequest.AddCookie(signUpResponse.Result().Cookies()[0])
+	libraryRequest.AddCookie(sessionCookie)
 	libraryResponse := httptest.NewRecorder()
 	server.ServeHTTP(libraryResponse, libraryRequest)
 	if libraryResponse.Code != http.StatusOK {
@@ -284,7 +260,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 		t.Fatalf("Asset Library response = %+v", library)
 	}
 	renameBody, _ := json.Marshal(transport.RenameAssetRequest{DisplayName: "Renamed portrait"})
-	renamedResponse := sendJSONWithCookie(t, server, http.MethodPatch, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String(), renameBody, signUpResponse.Result().Cookies()[0])
+	renamedResponse := sendJSONWithCookie(t, server, http.MethodPatch, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String(), renameBody, sessionCookie)
 	if renamedResponse.Code != http.StatusOK {
 		t.Fatalf("rename Asset status/body = %d %s", renamedResponse.Code, renamedResponse.Body.String())
 	}
@@ -305,7 +281,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 	if putResponse.Code != http.StatusCreated {
 		t.Fatalf("private staging PUT status/body = %d %s", putResponse.Code, putResponse.Body.String())
 	}
-	finalize := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String()+"/finalize-upload", nil, signUpResponse.Result().Cookies()[0])
+	finalize := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String()+"/finalize-upload", nil, sessionCookie)
 	if finalize.Code != http.StatusOK {
 		t.Fatalf("finalize upload status/body = %d %s", finalize.Code, finalize.Body.String())
 	}
@@ -328,7 +304,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 		t.Fatal(err)
 	}
 	readBody, _ := json.Marshal(transport.AssetReadCapabilityRequest{Operation: transport.PREVIEW})
-	readCapability := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String()+"/read-capability", readBody, signUpResponse.Result().Cookies()[0])
+	readCapability := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String()+"/read-capability", readBody, sessionCookie)
 	if readCapability.Code != http.StatusOK {
 		t.Fatalf("private read capability status/body = %d %s", readCapability.Code, readCapability.Body.String())
 	}
@@ -339,7 +315,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 	if preview.ContentDisposition != "inline" || preview.CacheControl != transport.PrivateNoStore || preview.RangeAllowed || !strings.HasPrefix(preview.Url, "http://localhost:8080/_dev/assets/private/") {
 		t.Fatalf("private preview capability = %+v", preview)
 	}
-	deletedResponse := sendJSONWithCookie(t, server, http.MethodDelete, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String(), nil, signUpResponse.Result().Cookies()[0])
+	deletedResponse := sendJSONWithCookie(t, server, http.MethodDelete, "/api/v1/workspaces/"+workspaceID+"/assets/"+result.AssetId.String(), nil, sessionCookie)
 	if deletedResponse.Code != http.StatusAccepted {
 		t.Fatalf("delete Asset status/body = %d %s", deletedResponse.Code, deletedResponse.Body.String())
 	}
@@ -353,7 +329,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 	externalBody, _ := json.Marshal(transport.CreateExternalURLAssetRequest{
 		MediaType: transport.CreateExternalURLAssetRequestMediaTypeIMAGE, DisplayName: "External reference", SourceUrl: "https://BÜCHER.example:443/media?id=1#preview",
 	})
-	externalResponse := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/external-url", externalBody, signUpResponse.Result().Cookies()[0])
+	externalResponse := sendJSONWithCookie(t, server, http.MethodPost, "/api/v1/workspaces/"+workspaceID+"/assets/external-url", externalBody, sessionCookie)
 	if externalResponse.Code != http.StatusCreated {
 		t.Fatalf("create external Asset status/body = %d %s", externalResponse.Code, externalResponse.Body.String())
 	}
@@ -378,7 +354,6 @@ func TestIdeaAndProductionQueueRoutesUseGoApplicationServices(t *testing.T) {
 	contentProvider := contentAPIProvider{output: &contentOutput}
 	contentService := content.NewService(database, func(string) (ai.GenerateContentProvider, error) { return contentProvider, nil }, clock.System{}, nil)
 	server := httpserver.NewHandler(database, New(identityService, dna.NewService(database), ideaService, contentService, content.NewQueueService(database)))
-	email := uuid.NewString() + "@example.com"
 	workspaceID := ""
 	userID := ""
 	t.Cleanup(func() {
@@ -402,19 +377,7 @@ func TestIdeaAndProductionQueueRoutesUseGoApplicationServices(t *testing.T) {
 			_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 		}
 	})
-	signUpBody, _ := json.Marshal(transport.SignUpRequest{Name: "Ideas API user", Email: openapi_types.Email(email), Password: "secure password 123"})
-	signUpRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/sign-up", bytes.NewReader(signUpBody))
-	signUpRequest.Header.Set("Content-Type", "application/json")
-	signUpRequest.Header.Set("Origin", "http://localhost:3000")
-	created := httptest.NewRecorder()
-	identityService.SignUp(created, signUpRequest)
-	if created.Code != http.StatusOK {
-		t.Fatalf("sign-up status/body = %d %s", created.Code, created.Body.String())
-	}
-	var session transport.SessionResponse
-	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
-		t.Fatal(err)
-	}
+	session, cookie := openPhoneSession(t, database, identityService, "09120000003")
 	userID = session.User.Id
 	if err := database.QueryRowContext(context.Background(), `SELECT workspace_id::text FROM workspace_members WHERE user_id = $1`, userID).Scan(&workspaceID); err != nil {
 		t.Fatal(err)
@@ -423,7 +386,6 @@ func TestIdeaAndProductionQueueRoutesUseGoApplicationServices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save AI-ready DNA: %v", err)
 	}
-	cookie := created.Result().Cookies()[0]
 	basePath := "/api/v1/workspaces/" + workspaceID
 	encodedGenerate, _ := json.Marshal(map[string]any{"baseContentDnaVersionId": version.ID, "requestedLanguage": "en", "idempotencyKey": uuid.NewString()})
 	generated := sendJSONWithCookie(t, server, http.MethodPost, basePath+"/ideas/generations", encodedGenerate, cookie)
@@ -581,6 +543,46 @@ func TestContentGenerationErrorsMapToSafeStatusCodes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func openPhoneSession(t *testing.T, database *sql.DB, auth *identity.Service, phone string) (transport.SessionResponse, *http.Cookie) {
+	t.Helper()
+	sms := &identity.MemorySMS{}
+	auth.UseSMS(sms)
+	normalized, err := identity.NormalizePhone(phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(context.Background(), `DELETE FROM otp_challenges WHERE phone = $1`, normalized); err != nil {
+		t.Fatal(err)
+	}
+	startBody, _ := json.Marshal(transport.StartPhoneOtpRequest{Phone: phone})
+	startRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/otp/start", bytes.NewReader(startBody))
+	startRequest.Header.Set("Content-Type", "application/json")
+	startRequest.Header.Set("Origin", "http://localhost:3000")
+	started := httptest.NewRecorder()
+	auth.StartPhoneOtp(started, startRequest)
+	if started.Code != http.StatusOK {
+		t.Fatalf("otp start = %d %s", started.Code, started.Body.String())
+	}
+	var challenge transport.StartPhoneOtpResponse
+	if err := json.Unmarshal(started.Body.Bytes(), &challenge); err != nil {
+		t.Fatal(err)
+	}
+	verifyBody, _ := json.Marshal(transport.VerifyPhoneOtpRequest{ChallengeId: challenge.ChallengeId, Code: sms.Code(normalized)})
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/otp/verify", bytes.NewReader(verifyBody))
+	verifyRequest.Header.Set("Content-Type", "application/json")
+	verifyRequest.Header.Set("Origin", "http://localhost:3000")
+	verified := httptest.NewRecorder()
+	auth.VerifyPhoneOtp(verified, verifyRequest)
+	if verified.Code != http.StatusOK || len(verified.Result().Cookies()) != 1 {
+		t.Fatalf("otp verify = %d %s", verified.Code, verified.Body.String())
+	}
+	var session transport.SessionResponse
+	if err := json.Unmarshal(verified.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	return session, verified.Result().Cookies()[0]
 }
 
 func sendJSONWithCookie(t *testing.T, handler http.Handler, method, path string, body []byte, cookie *http.Cookie) *httptest.ResponseRecorder {

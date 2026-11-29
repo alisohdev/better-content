@@ -1,35 +1,33 @@
 import "server-only";
 
-import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { nextCookies } from "better-auth/next-js";
 import { headers } from "next/headers";
 
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { getServerEnvironment } from "@/lib/env/server";
-
-import { emailAndPasswordOptions, validateUserName } from "./options";
-import { getAuthOriginConfiguration } from "./origin";
-
-const environment = getServerEnvironment();
-
-export const auth = betterAuth({
-  ...getAuthOriginConfiguration(environment.BETTER_AUTH_URL),
-  secret: environment.BETTER_AUTH_SECRET,
-  database: drizzleAdapter(db, {
-    provider: "pg",
-    schema,
-  }),
-  emailAndPassword: emailAndPasswordOptions,
+export type AppSession = {
   user: {
-    validateUserInfo: ({ user, source }) => validateUserName(user, source),
-  },
-  plugins: [nextCookies()],
-});
+    id: string;
+    name: string;
+    email: string;
+    phone?: string;
+  };
+};
 
-export async function getServerSession() {
-  return auth.api.getSession({
-    headers: await headers(),
+export async function getServerSession(): Promise<AppSession | null> {
+  const headerStore = await headers();
+  const cookie = headerStore.get("cookie");
+  if (!cookie) {
+    return null;
+  }
+  const origin = process.env.BACKEND_HTTP_ORIGIN ?? "http://127.0.0.1:8080";
+  const response = await fetch(`${origin}/api/v1/auth/session`, {
+    headers: { cookie },
+    cache: "no-store",
   });
+  if (!response.ok) {
+    return null;
+  }
+  const body = (await response.json()) as AppSession | null;
+  if (!body?.user?.id) {
+    return null;
+  }
+  return body;
 }

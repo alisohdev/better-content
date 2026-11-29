@@ -44,7 +44,7 @@ export default async function ProtectedApplicationLayout({
       closeMenuLabel={t("closeMenu")}
       productName={t("productName")}
       skipToContentLabel={t("skipToContent")}
-      userEmail={session.user.email}
+      userEmail={session.user.phone || session.user.email}
       userName={session.user.name}
       workspaceLabel={t("workspace")}
       workspaceContext={t("personalWorkspace")}

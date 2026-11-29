@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { useRouter } from "@/i18n/navigation";
-import { authClient } from "@/lib/auth/client";
+import { signOut } from "@/lib/auth/client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -21,13 +21,7 @@ export function SignOutButton({ userName }: SignOutButtonProps) {
     setHasError(false);
 
     try {
-      const result = await authClient.signOut();
-
-      if (result.error) {
-        setHasError(true);
-        return;
-      }
-
+      await signOut();
       router.refresh();
     } catch {
       setHasError(true);

@@ -1,20 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const password = "e2e-password-123";
+import { signInWithPhone } from "./phone-sign-in";
 
 function emailFor(testName: string): string {
   return `${testName}-${crypto.randomUUID()}@example.test`;
 }
 
 async function signUp(page: Page, locale: "en" | "fa" = "en") {
-  const english = locale === "en";
-
-  await page.goto(`/${locale}/sign-up`);
-  await page.getByLabel(english ? "Name" : "نام").fill("E2E Creator");
-  await page.getByLabel(english ? "Email address" : "نشانی ایمیل").fill(emailFor("content-dna"));
-  await page.getByLabel(english ? "Password" : "رمز عبور").fill(password);
-  await page.getByRole("button", { name: english ? "Create account" : "ایجاد حساب" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
+  await signInWithPhone(page, { email: emailFor("content-dna"), locale });
 }
 
 async function save(page: Page, locale: "en" | "fa") {

@@ -17,12 +17,10 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"bettercontent/backend/internal/identity/password"
 	"bettercontent/backend/internal/platform/clock"
 	"bettercontent/backend/internal/transport"
 	"bettercontent/backend/internal/workspace"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -34,8 +32,6 @@ const (
 )
 
 var emailPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
-
-var errInvalidCredentials = errors.New("invalid email or password")
 
 type UserID string
 type SessionID string
@@ -68,6 +64,8 @@ type Service struct {
 	secure      bool
 	production  bool
 	rateLimiter *rateLimiter
+	otpSecret   string
+	sms         SMSSender
 }
 
 func NewService(database *sql.DB, authURL, secret string, sourceClock clock.Clock, production bool) *Service {
@@ -88,134 +86,16 @@ func NewService(database *sql.DB, authURL, secret string, sourceClock clock.Cloc
 	return &Service{
 		database: database, clock: sourceClock, secret: secret, origin: origin,
 		cookieName: cookieName, secure: secure, production: production, rateLimiter: newRateLimiter(),
+		otpSecret: secret, sms: FileSMS{},
 	}
 }
 
 func (s *Service) SignUp(w http.ResponseWriter, r *http.Request) {
-	if !s.allowRequest(w, r) {
-		return
-	}
-	var request transport.SignUpRequest
-	if err := transport.DecodeJSON(r, &request); err != nil {
-		transport.HandleDecodeError(w, err)
-		return
-	}
-	if !validEmail(string(request.Email)) {
-		transport.WriteError(w, http.StatusBadRequest, transport.VALIDATIONERROR, map[string]string{"email": "INVALID_EMAIL"})
-		return
-	}
-	if strings.TrimSpace(request.Name) == "" {
-		transport.WriteError(w, http.StatusBadRequest, transport.INVALIDNAME, map[string]string{"name": "INVALID_NAME"})
-		return
-	}
-	if !validPasswordLength(request.Password) {
-		transport.WriteError(w, http.StatusBadRequest, transport.VALIDATIONERROR, map[string]string{"password": "INVALID_PASSWORD"})
-		return
-	}
-	passwordHash, err := password.Hash(request.Password)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	now := s.clock.Now().UTC()
-	userID := uuid.NewString()
-	sessionToken, err := newSessionToken()
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	tx, err := s.database.BeginTx(r.Context(), nil)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	defer tx.Rollback()
-	user, err := createUser(r.Context(), tx, userID, strings.ToLower(string(request.Email)), request.Name, passwordHash, now)
-	if err != nil {
-		var pgError *pgconn.PgError
-		if errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "user_email_unique" {
-			transport.WriteError(w, http.StatusConflict, transport.CONFLICT, nil)
-			return
-		}
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	if _, err := workspace.GetOrCreateDefaultWorkspace(r.Context(), tx, user.ID); err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	session, err := createSession(r.Context(), tx, user.ID, sessionToken, requestMetadata(r), now)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	s.setSessionCookie(w, session.Token, session.ExpiresAt)
-	writeJSON(w, http.StatusOK, sessionResponse(user, session.ExpiresAt))
+	s.refusePasswordAuth(w, r)
 }
 
 func (s *Service) SignIn(w http.ResponseWriter, r *http.Request) {
-	if !s.allowRequest(w, r) {
-		return
-	}
-	var request transport.SignInRequest
-	if err := transport.DecodeJSON(r, &request); err != nil {
-		transport.HandleDecodeError(w, err)
-		return
-	}
-	if !validEmail(string(request.Email)) || !validPasswordLength(request.Password) {
-		transport.WriteError(w, http.StatusBadRequest, transport.VALIDATIONERROR, nil)
-		return
-	}
-	user, storedHash, err := findCredential(r.Context(), s.database, strings.ToLower(string(request.Email)))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errInvalidCredentials) {
-			_, _ = password.Verify(request.Password, dummyPasswordHash)
-			transport.WriteError(w, http.StatusUnauthorized, transport.INVALIDEMAILORPASSWORD, nil)
-			return
-		}
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	matched, err := password.Verify(request.Password, storedHash)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	if !matched {
-		transport.WriteError(w, http.StatusUnauthorized, transport.INVALIDEMAILORPASSWORD, nil)
-		return
-	}
-	now := s.clock.Now().UTC()
-	sessionToken, err := newSessionToken()
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	tx, err := s.database.BeginTx(r.Context(), nil)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	defer tx.Rollback()
-	if _, err := workspace.GetOrCreateDefaultWorkspace(r.Context(), tx, user.ID); err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	session, err := createSession(r.Context(), tx, user.ID, sessionToken, requestMetadata(r), now)
-	if err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		transport.WriteError(w, http.StatusInternalServerError, transport.INTERNALERROR, nil)
-		return
-	}
-	s.setSessionCookie(w, session.Token, session.ExpiresAt)
-	writeJSON(w, http.StatusOK, sessionResponse(user, session.ExpiresAt))
+	s.refusePasswordAuth(w, r)
 }
 
 func (s *Service) SignOut(w http.ResponseWriter, r *http.Request) {
@@ -307,23 +187,7 @@ type authUser struct {
 	ID    string
 	Name  string
 	Email string
-}
-
-func createUser(ctx context.Context, tx *sql.Tx, id, email, name, passwordHash string, now time.Time) (authUser, error) {
-	user := authUser{ID: id, Name: name, Email: email}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
-		VALUES ($1, $2, $3, false, $4, $4)
-	`, id, name, email, now); err != nil {
-		return authUser{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
-		VALUES ($1, $2, 'credential', $2, $3, $4, $4)
-	`, uuid.NewString(), id, passwordHash, now); err != nil {
-		return authUser{}, err
-	}
-	return user, nil
+	Phone string
 }
 
 func createSession(ctx context.Context, tx *sql.Tx, userID, token string, metadata requestInfo, now time.Time) (loadedSession, error) {
@@ -334,28 +198,10 @@ func createSession(ctx context.Context, tx *sql.Tx, userID, token string, metada
 	`, session.ID, session.ExpiresAt, token, now, metadata.ipAddress, metadata.userAgent, userID); err != nil {
 		return loadedSession{}, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT name, email FROM "user" WHERE id = $1`, userID).Scan(&session.User.Name, &session.User.Email); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT name, email, COALESCE(phone, '') FROM "user" WHERE id = $1`, userID).Scan(&session.User.Name, &session.User.Email, &session.User.Phone); err != nil {
 		return loadedSession{}, err
 	}
 	return session, nil
-}
-
-func findCredential(ctx context.Context, database *sql.DB, email string) (authUser, string, error) {
-	var user authUser
-	var encodedPassword sql.NullString
-	err := database.QueryRowContext(ctx, `
-		SELECT u.id, u.name, u.email, a.password
-		FROM "user" AS u
-		JOIN account AS a ON a.user_id = u.id
-		WHERE u.email = $1 AND a.provider_id = 'credential' AND a.account_id = u.id
-	`, email).Scan(&user.ID, &user.Name, &user.Email, &encodedPassword)
-	if err != nil {
-		return authUser{}, "", err
-	}
-	if !encodedPassword.Valid || encodedPassword.String == "" {
-		return authUser{}, "", errInvalidCredentials
-	}
-	return user, encodedPassword.String, nil
 }
 
 func (s *Service) loadSession(r *http.Request) (*loadedSession, error) {
@@ -365,13 +211,13 @@ func (s *Service) loadSession(r *http.Request) (*loadedSession, error) {
 	}
 	var loaded loadedSession
 	err := s.database.QueryRowContext(r.Context(), `
-		SELECT s.id, s.token, s.expires_at, u.id, u.name, u.email
+		SELECT s.id, s.token, s.expires_at, u.id, u.name, u.email, COALESCE(u.phone, '')
 		FROM session AS s
 		JOIN "user" AS u ON u.id = s.user_id
 		WHERE s.token = $1 AND s.expires_at > $2
 	`, token, s.clock.Now().UTC()).Scan(
 		&loaded.ID, &loaded.Token, &loaded.ExpiresAt,
-		&loaded.User.ID, &loaded.User.Name, &loaded.User.Email,
+		&loaded.User.ID, &loaded.User.Name, &loaded.User.Email, &loaded.User.Phone,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -476,7 +322,7 @@ func validPasswordLength(value string) bool {
 func sessionResponse(user authUser, expiresAt time.Time) transport.SessionResponse {
 	return transport.SessionResponse{
 		ExpiresAt: expiresAt,
-		User:      transport.SessionUser{Id: user.ID, Name: user.Name, Email: openapi_types.Email(user.Email)},
+		User:      transport.SessionUser{Id: user.ID, Name: user.Name, Email: openapi_types.Email(user.Email), Phone: user.Phone},
 	}
 }
 

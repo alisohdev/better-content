@@ -14,5 +14,5 @@ export default async function SignInPage({ params }: SignInPageProps) {
     notFound();
   }
 
-  return <AuthScreen mode="sign-in" />;
+  return <AuthScreen />;
 }

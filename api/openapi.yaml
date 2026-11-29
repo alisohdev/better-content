@@ -6,10 +6,69 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /auth/otp/start:
+    post:
+      operationId: startPhoneOtp
+      summary: Start a phone one-time-code challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartPhoneOtpRequest"
+      responses:
+        "200":
+          description: Challenge created. The response never contains the code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartPhoneOtpResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailure"
+        "429":
+          $ref: "#/components/responses/RateLimitFailure"
+        "403":
+          $ref: "#/components/responses/OriginFailure"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalFailure"
+  /auth/otp/verify:
+    post:
+      operationId: verifyPhoneOtp
+      summary: Verify a phone one-time code and start a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyPhoneOtpRequest"
+      responses:
+        "200":
+          description: Session started for the phone
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/SessionCookie"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailure"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailure"
+        "429":
+          $ref: "#/components/responses/RateLimitFailure"
+        "403":
+          $ref: "#/components/responses/OriginFailure"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalFailure"
   /auth/sign-up:
     post:
       operationId: signUp
-      summary: Create an account and start a session
+      summary: Email and password sign-up is disabled
       requestBody:
         required: true
         content:
@@ -41,7 +100,7 @@ paths:
   /auth/sign-in:
     post:
       operationId: signIn
-      summary: Authenticate with email and password
+      summary: Email and password sign-in is disabled
       requestBody:
         required: true
         content:
@@ -1399,6 +1458,35 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         referenceCount: { type: integer, minimum: 0 }
+    StartPhoneOtpRequest:
+      type: object
+      additionalProperties: false
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 32
+    StartPhoneOtpResponse:
+      type: object
+      additionalProperties: false
+      required: [challengeId]
+      properties:
+        challengeId:
+          type: string
+          minLength: 1
+    VerifyPhoneOtpRequest:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code]
+      properties:
+        challengeId:
+          type: string
+          minLength: 1
+        code:
+          type: string
+          minLength: 1
+          maxLength: 16
     SignUpRequest:
       type: object
       additionalProperties: false
@@ -1439,7 +1527,7 @@ components:
     SessionUser:
       type: object
       additionalProperties: false
-      required: [id, name, email]
+      required: [id, name, email, phone]
       properties:
         id:
           type: string
@@ -1448,6 +1536,8 @@ components:
         email:
           type: string
           format: email
+        phone:
+          type: string
     SaveContentDnaRequest:
       type: object
       additionalProperties: false

@@ -90,6 +90,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return errors.New("unsupported asset storage driver")
 	}
 	auth := identity.NewService(db, cfg.AuthURL, cfg.AuthSecret, clock.System{}, cfg.Production)
+	if cfg.OTPMockDir != "" {
+		auth.UseSMS(identity.FileSMS{Dir: cfg.OTPMockDir})
+	}
 	newAvalAI := func(userID string) (*ai.AvalAI, error) {
 		if err := cfg.ValidateAI(); err != nil {
 			return nil, err

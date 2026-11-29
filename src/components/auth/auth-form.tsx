@@ -1,102 +1,41 @@
 "use client";
 
 import { useRouter } from "@/i18n/navigation";
-import { authClient } from "@/lib/auth/client";
-import {
-  getAuthenticationErrorMessage,
-  validateAuthInput,
-  type AuthErrorMessageKey,
-  type AuthFormErrors,
-} from "@/lib/auth";
-import { Button } from "@/components/ui/button";
+import { startPhoneOtp, verifyPhoneOtp } from "@/lib/auth/client";
 import { useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
-type AuthMode = "sign-in" | "sign-up";
-
-type AuthFormProps = Readonly<{
-  mode: AuthMode;
-}>;
-
-type FormValues = {
-  name: string;
-  email: string;
-  password: string;
-};
-
-const emptyValues: FormValues = {
-  name: "",
-  email: "",
-  password: "",
-};
-
-function getFieldErrorId(field: keyof FormValues): string {
-  return `auth-${field}-error`;
-}
-
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm() {
   const router = useRouter();
   const t = useTranslations("Auth");
-  const [values, setValues] = useState(emptyValues);
-  const [fieldErrors, setFieldErrors] = useState<AuthFormErrors>({});
-  const [formError, setFormError] = useState<AuthErrorMessageKey>();
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [challengeId, setChallengeId] = useState("");
+  const [formError, setFormError] = useState<"phone" | "code" | "limited" | "generic">();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const nameInputRef = useRef<HTMLInputElement>(null);
-  const emailInputRef = useRef<HTMLInputElement>(null);
-  const passwordInputRef = useRef<HTMLInputElement>(null);
-  const isSignUp = mode === "sign-up";
-
-  function updateValue(field: keyof FormValues, value: string) {
-    setValues((currentValues) => ({ ...currentValues, [field]: value }));
-    setFieldErrors((currentErrors) => ({ ...currentErrors, [field]: undefined }));
-    setFormError(undefined);
-  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    const normalizedValues = {
-      ...values,
-      email: values.email.trim(),
-      name: values.name.trim(),
-    };
-    const validationErrors = validateAuthInput(mode, normalizedValues);
-
-    if (Object.keys(validationErrors).length > 0) {
-      setFieldErrors(validationErrors);
-      const firstInvalidInput = validationErrors.name
-        ? nameInputRef.current
-        : validationErrors.email
-          ? emailInputRef.current
-          : passwordInputRef.current;
-
-      firstInvalidInput?.focus();
-      return;
-    }
-
-    setIsSubmitting(true);
     setFormError(undefined);
-
+    setIsSubmitting(true);
     try {
-      const result = isSignUp
-        ? await authClient.signUp.email({
-            name: normalizedValues.name,
-            email: normalizedValues.email,
-            password: normalizedValues.password,
-          })
-        : await authClient.signIn.email({
-            email: normalizedValues.email,
-            password: normalizedValues.password,
-          });
-
-      if (result.error) {
-        setFormError(getAuthenticationErrorMessage(mode, result.error));
+      if (!challengeId) {
+        const started = await startPhoneOtp(phone.trim());
+        if (!started.challengeId) {
+          setFormError("generic");
+          return;
+        }
+        setChallengeId(started.challengeId);
         return;
       }
-
+      await verifyPhoneOtp(challengeId, code.trim());
       router.replace("/dashboard");
-    } catch {
-      setFormError(getAuthenticationErrorMessage(mode, undefined));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message === "limited") setFormError("limited");
+      else if (message === "code" || message === "start")
+        setFormError(message === "start" ? "phone" : "code");
+      else setFormError("generic");
     } finally {
       setIsSubmitting(false);
     }
@@ -107,106 +46,63 @@ export function AuthForm({ mode }: AuthFormProps) {
 
   return (
     <form aria-busy={isSubmitting} className="space-y-5" noValidate onSubmit={handleSubmit}>
-      {isSignUp ? (
+      <div>
+        <label className="text-sm font-medium text-foreground" htmlFor="auth-phone">
+          {t("phoneLabel")}
+        </label>
+        <input
+          autoComplete="tel"
+          className={inputClassName}
+          disabled={isSubmitting || Boolean(challengeId)}
+          id="auth-phone"
+          inputMode="tel"
+          name="phone"
+          onChange={(event) => setPhone(event.target.value)}
+          required
+          type="tel"
+          value={phone}
+        />
+      </div>
+      {challengeId ? (
         <div>
-          <label className="text-sm font-medium text-foreground" htmlFor="auth-name">
-            {t("nameLabel")}
+          <label className="text-sm font-medium text-foreground" htmlFor="auth-code">
+            {t("codeLabel")}
           </label>
           <input
-            aria-describedby={fieldErrors.name ? getFieldErrorId("name") : undefined}
-            aria-invalid={Boolean(fieldErrors.name)}
-            autoComplete="name"
+            autoComplete="one-time-code"
             className={inputClassName}
             disabled={isSubmitting}
-            id="auth-name"
-            name="name"
-            onChange={(event) => updateValue("name", event.target.value)}
-            ref={nameInputRef}
+            id="auth-code"
+            inputMode="numeric"
+            maxLength={6}
+            name="code"
+            onChange={(event) => setCode(event.target.value)}
+            required
             type="text"
-            value={values.name}
+            value={code}
           />
-          {fieldErrors.name ? (
-            <p className="mt-2 text-sm text-destructive" id={getFieldErrorId("name")} role="alert">
-              {t("invalidName")}
-            </p>
-          ) : null}
         </div>
       ) : null}
-
-      <div>
-        <label className="text-sm font-medium text-foreground" htmlFor="auth-email">
-          {t("emailLabel")}
-        </label>
-        <input
-          aria-describedby={fieldErrors.email ? getFieldErrorId("email") : undefined}
-          aria-invalid={Boolean(fieldErrors.email)}
-          autoComplete="email"
-          className={inputClassName}
-          dir="ltr"
-          disabled={isSubmitting}
-          id="auth-email"
-          inputMode="email"
-          name="email"
-          onChange={(event) => updateValue("email", event.target.value)}
-          ref={emailInputRef}
-          spellCheck={false}
-          type="email"
-          value={values.email}
-        />
-        {fieldErrors.email ? (
-          <p className="mt-2 text-sm text-destructive" id={getFieldErrorId("email")} role="alert">
-            {t("invalidEmail")}
-          </p>
-        ) : null}
-      </div>
-
-      <div>
-        <label className="text-sm font-medium text-foreground" htmlFor="auth-password">
-          {t("passwordLabel")}
-        </label>
-        <input
-          aria-describedby={
-            fieldErrors.password ? getFieldErrorId("password") : "auth-password-hint"
-          }
-          aria-invalid={Boolean(fieldErrors.password)}
-          autoComplete={isSignUp ? "new-password" : "current-password"}
-          className={inputClassName}
-          dir="ltr"
-          disabled={isSubmitting}
-          id="auth-password"
-          name="password"
-          onChange={(event) => updateValue("password", event.target.value)}
-          ref={passwordInputRef}
-          type="password"
-          value={values.password}
-        />
-        {fieldErrors.password ? (
-          <p
-            className="mt-2 text-sm text-destructive"
-            id={getFieldErrorId("password")}
-            role="alert"
-          >
-            {t("password")}
-          </p>
-        ) : (
-          <p className="mt-2 text-sm text-muted-foreground" id="auth-password-hint">
-            {t("passwordHint")}
-          </p>
-        )}
-      </div>
-
       {formError ? (
-        <p
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          role="alert"
-        >
-          {t(formError)}
+        <p className="text-sm text-destructive" role="alert">
+          {t(
+            formError === "phone"
+              ? "invalidPhone"
+              : formError === "code"
+                ? "invalidCode"
+                : formError === "limited"
+                  ? "limited"
+                  : "generic",
+          )}
         </p>
       ) : null}
-
-      <Button className="h-11 w-full" disabled={isSubmitting} type="submit">
-        {isSubmitting ? t("submitting") : isSignUp ? t("signUpAction") : t("signInAction")}
-      </Button>
+      <button
+        className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
+        disabled={isSubmitting}
+        type="submit"
+      >
+        {isSubmitting ? t("submitting") : challengeId ? t("verifyAction") : t("sendCodeAction")}
+      </button>
     </form>
   );
 }
