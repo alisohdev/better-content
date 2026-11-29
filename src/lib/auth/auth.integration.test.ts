@@ -18,7 +18,7 @@ describe("retired authentication routes", () => {
     const route = readFileSync("src/app/api/auth/[...all]/route.ts", "utf8");
     expect(form).toContain('name="phone"');
     expect(form).toContain('name="code"');
-    expect(form).not.toContain("type=\"password\"");
+    expect(form).not.toContain('type="password"');
     expect(form).not.toContain("password");
     expect(route).not.toContain("better-auth");
   });

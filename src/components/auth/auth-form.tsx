@@ -33,7 +33,8 @@ export function AuthForm() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       if (message === "limited") setFormError("limited");
-      else if (message === "code" || message === "start") setFormError(message === "start" ? "phone" : "code");
+      else if (message === "code" || message === "start")
+        setFormError(message === "start" ? "phone" : "code");
       else setFormError("generic");
     } finally {
       setIsSubmitting(false);
@@ -84,7 +85,15 @@ export function AuthForm() {
       ) : null}
       {formError ? (
         <p className="text-sm text-destructive" role="alert">
-          {t(formError === "phone" ? "invalidPhone" : formError === "code" ? "invalidCode" : formError === "limited" ? "limited" : "generic")}
+          {t(
+            formError === "phone"
+              ? "invalidPhone"
+              : formError === "code"
+                ? "invalidCode"
+                : formError === "limited"
+                  ? "limited"
+                  : "generic",
+          )}
         </p>
       ) : null}
       <button
