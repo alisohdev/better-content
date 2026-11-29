@@ -134,6 +134,13 @@
       "when": 1788871000000,
       "tag": "0018_content_generation_v4",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1788900000000,
+      "tag": "0019_phone_otp",
+      "breakpoints": true
     }
   ]
 }

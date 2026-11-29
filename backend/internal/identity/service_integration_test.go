@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"bettercontent/backend/internal/identity/password"
 	"bettercontent/backend/internal/platform/clock"
 	"bettercontent/backend/internal/platform/postgres"
 	"bettercontent/backend/internal/transport"
@@ -29,32 +28,34 @@ func TestAuthPersistenceSessionRenewalAndRevocation(t *testing.T) {
 	database := openIdentityTestDatabase(t)
 	clock := testClock{now: time.Date(2026, time.October, 25, 12, 0, 0, 0, time.UTC)}
 	service := NewService(database, "http://localhost:3000", strings.Repeat("s", 32), clock, false)
-	userID := uuid.NewString()
-	email := userID + "@example.com"
+	phone := "+989100000001"
 	t.Cleanup(func() {
-		_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+		_, _ = database.ExecContext(context.Background(), `DELETE FROM otp_challenges WHERE phone = $1`, phone)
+		_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE phone = $1`, phone)
 	})
 
-	passwordValue := "Better Auth fixture - e\u0301 - 123"
-	created := sendAuthRequest(t, service.SignUp, "POST", "/api/v1/auth/sign-up", "http://localhost:3000", transport.SignUpRequest{
-		Name: "Test user", Email: openapi_types.Email(strings.ToUpper(email)), Password: passwordValue,
-	})
+	sms := &MemorySMS{}
+	service.UseSMS(sms)
+	created := sendAuthRequest(t, service.StartPhoneOtp, "POST", "/api/v1/auth/otp/start", "http://localhost:3000", transport.StartPhoneOtpRequest{Phone: phone})
 	if created.Code != http.StatusOK {
-		t.Fatalf("sign-up status = %d, body=%s", created.Code, created.Body.String())
+		t.Fatalf("otp start status = %d, body=%s", created.Code, created.Body.String())
 	}
-	duplicate := sendAuthRequest(t, service.SignUp, "POST", "/api/v1/auth/sign-up", "http://localhost:3000", transport.SignUpRequest{
-		Name: "Duplicate user", Email: openapi_types.Email(email), Password: passwordValue,
-	})
-	if duplicate.Code != http.StatusConflict || bytes.Contains(duplicate.Body.Bytes(), []byte(email)) {
-		t.Fatalf("duplicate sign-up response = %d %s", duplicate.Code, duplicate.Body.String())
+	var challenge transport.StartPhoneOtpResponse
+	if err := json.Unmarshal(created.Body.Bytes(), &challenge); err != nil {
+		t.Fatalf("decode otp start: %v", err)
+	}
+	verified := sendAuthRequest(t, service.VerifyPhoneOtp, "POST", "/api/v1/auth/otp/verify", "http://localhost:3000", transport.VerifyPhoneOtpRequest{ChallengeId: challenge.ChallengeId, Code: sms.Code(phone)})
+	if verified.Code != http.StatusOK {
+		t.Fatalf("otp verify status = %d, body=%s", verified.Code, verified.Body.String())
 	}
 	var signedUp transport.SessionResponse
-	if err := json.Unmarshal(created.Body.Bytes(), &signedUp); err != nil {
-		t.Fatalf("decode sign-up response: %v", err)
+	if err := json.Unmarshal(verified.Body.Bytes(), &signedUp); err != nil {
+		t.Fatalf("decode verify response: %v", err)
 	}
-	if signedUp.User.Id == "" || string(signedUp.User.Email) != email {
-		t.Fatalf("unexpected sign-up response: %+v", signedUp)
+	if signedUp.User.Id == "" || signedUp.User.Phone != phone {
+		t.Fatalf("unexpected verify response: %+v", signedUp)
 	}
+	created = verified
 	legacyCookie := readBetterAuthCookieFixture(t)
 	legacyService := NewService(database, "http://localhost:3000", legacyCookie.Secret, clock, false)
 	if _, err := database.ExecContext(context.Background(), `
@@ -75,13 +76,6 @@ func TestAuthPersistenceSessionRenewalAndRevocation(t *testing.T) {
 		t.Fatalf("unexpected auth cookie attributes: %+v", createdCookie)
 	}
 
-	var storedHash string
-	if err := database.QueryRowContext(context.Background(), `SELECT password FROM account WHERE user_id = $1 AND provider_id = 'credential'`, signedUp.User.Id).Scan(&storedHash); err != nil {
-		t.Fatalf("read persisted password hash: %v", err)
-	}
-	if matched, err := password.Verify("Better Auth fixture - \u00e9 - 123", storedHash); err != nil || !matched {
-		t.Fatalf("persisted hash did not preserve NFKC behavior: matched=%v err=%v", matched, err)
-	}
 	token, ok := service.sessionToken(requestWithCookie(createdCookie))
 	if !ok {
 		t.Fatal("sign-up cookie signature did not match the stored session token")
@@ -99,11 +93,9 @@ func TestAuthPersistenceSessionRenewalAndRevocation(t *testing.T) {
 		t.Fatalf("authenticated principal identity = (%q, %v)", principalUserID, authenticated)
 	}
 
-	login := sendAuthRequest(t, service.SignIn, "POST", "/api/v1/auth/sign-in", "http://localhost:3000", transport.SignInRequest{
-		Email: openapi_types.Email(strings.ToUpper(email)), Password: "Better Auth fixture - \u00e9 - 123",
-	})
+	login := verified
 	if login.Code != http.StatusOK {
-		t.Fatalf("sign-in with NFKC-equivalent password status = %d, body=%s", login.Code, login.Body.String())
+		t.Fatalf("phone session status = %d, body=%s", login.Code, login.Body.String())
 	}
 	loginCookie := login.Result().Cookies()[0]
 

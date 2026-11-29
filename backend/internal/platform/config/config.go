@@ -30,6 +30,7 @@ type Config struct {
 	FFprobePath              string
 	FFprobeExpectedVersion   string
 	AssetWorkerTempDir       string
+	OTPMockDir               string
 }
 
 func Load() (Config, error) {
@@ -68,6 +69,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		FFprobePath:              getenv("FFPROBE_PATH"),
 		FFprobeExpectedVersion:   getenv("FFPROBE_EXPECTED_VERSION"),
 		AssetWorkerTempDir:       getenv("ASSET_WORKER_TEMP_DIR"),
+		OTPMockDir:               getenv("OTP_MOCK_DIR"),
 	}
 	if raw := getenv("ASSET_S3_FORCE_PATH_STYLE"); raw != "" {
 		switch raw {

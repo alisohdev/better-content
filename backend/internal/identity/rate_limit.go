@@ -95,7 +95,7 @@ func (s *Service) allowRequest(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	limit := defaultRateLimit
-	if r.URL.Path == "/api/v1/auth/sign-in" || r.URL.Path == "/api/v1/auth/sign-up" {
+	if r.URL.Path == "/api/v1/auth/sign-in" || r.URL.Path == "/api/v1/auth/sign-up" || r.URL.Path == "/api/v1/auth/otp/start" || r.URL.Path == "/api/v1/auth/otp/verify" {
 		limit = authRateLimit
 	}
 	allowed, retryAfter := s.rateLimiter.Consume(rateLimitKey(r), s.clock.Now(), limit, defaultRateWindow)

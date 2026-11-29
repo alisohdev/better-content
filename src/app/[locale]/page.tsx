@@ -43,7 +43,7 @@ export default async function LocaleHomePage({ params }: LocaleHomePageProps) {
               </Link>
               <Link
                 className="rounded-lg bg-primary px-3 py-2 text-primary-foreground hover:bg-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                href="/sign-up"
+                href="/sign-in"
               >
                 {t("signUp")}
               </Link>

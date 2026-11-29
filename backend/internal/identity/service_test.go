@@ -123,8 +123,8 @@ func TestProductionSignInAndSignUpRateLimitMatchesBetterAuthSpecialRule(t *testi
 		request.Header.Set("Origin", "http://localhost:3000")
 		recorder := httptest.NewRecorder()
 		service.SignIn(recorder, request)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("attempt %d status = %d, want validation error", attempt, recorder.Code)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want unauthorized", attempt, recorder.Code)
 		}
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/sign-in", strings.NewReader("not json"))

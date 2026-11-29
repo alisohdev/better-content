@@ -35,9 +35,15 @@ func New(auth *identity.Service, contentDNA *dna.Service, ideaService *ideas.Ser
 }
 
 func (s *Server) GetSession(w http.ResponseWriter, r *http.Request) { s.auth.GetSession(w, r) }
-func (s *Server) SignIn(w http.ResponseWriter, r *http.Request)     { s.auth.SignIn(w, r) }
-func (s *Server) SignOut(w http.ResponseWriter, r *http.Request)    { s.auth.SignOut(w, r) }
-func (s *Server) SignUp(w http.ResponseWriter, r *http.Request)     { s.auth.SignUp(w, r) }
+func (s *Server) StartPhoneOtp(w http.ResponseWriter, r *http.Request) {
+	s.auth.StartPhoneOtp(w, r)
+}
+func (s *Server) VerifyPhoneOtp(w http.ResponseWriter, r *http.Request) {
+	s.auth.VerifyPhoneOtp(w, r)
+}
+func (s *Server) SignIn(w http.ResponseWriter, r *http.Request)  { s.auth.SignIn(w, r) }
+func (s *Server) SignOut(w http.ResponseWriter, r *http.Request) { s.auth.SignOut(w, r) }
+func (s *Server) SignUp(w http.ResponseWriter, r *http.Request)  { s.auth.SignUp(w, r) }
 
 func (s *Server) BeginAssetUpload(w http.ResponseWriter, r *http.Request, workspaceID transport.WorkspaceId) {
 	if s.assets == nil {

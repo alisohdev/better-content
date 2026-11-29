@@ -1,6 +1,5 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
-import { AuthScreen } from "@/components/auth/auth-screen";
 import { isAppLocale } from "@/i18n/routing";
 
 type SignUpPageProps = Readonly<{
@@ -14,5 +13,5 @@ export default async function SignUpPage({ params }: SignUpPageProps) {
     notFound();
   }
 
-  return <AuthScreen mode="sign-up" />;
+  redirect(`/${locale}/sign-in`);
 }
