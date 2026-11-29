@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+  "/auth/otp/start": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a phone one-time-code challenge */
+    post: operations["startPhoneOtp"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/otp/verify": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Verify a phone one-time code and start a session */
+    post: operations["verifyPhoneOtp"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/auth/sign-up": {
     parameters: {
       query?: never;
@@ -13,7 +47,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Create an account and start a session */
+    /** Email and password sign-up is disabled */
     post: operations["signUp"];
     delete?: never;
     options?: never;
@@ -30,7 +64,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Authenticate with email and password */
+    /** Email and password sign-in is disabled */
     post: operations["signIn"];
     delete?: never;
     options?: never;
@@ -773,6 +807,16 @@ export interface components {
       updatedAt: string;
       referenceCount: number;
     };
+    StartPhoneOtpRequest: {
+      phone: string;
+    };
+    StartPhoneOtpResponse: {
+      challengeId: string;
+    };
+    VerifyPhoneOtpRequest: {
+      challengeId: string;
+      code: string;
+    };
     SignUpRequest: {
       name: string;
       /** Format: email */
@@ -794,6 +838,7 @@ export interface components {
       name: string;
       /** Format: email */
       email: string;
+      phone: string;
     };
     SaveContentDnaRequest: {
       /** Format: uuid */
@@ -1443,6 +1488,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  startPhoneOtp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StartPhoneOtpRequest"];
+      };
+    };
+    responses: {
+      /** @description Challenge created. The response never contains the code. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StartPhoneOtpResponse"];
+        };
+      };
+      400: components["responses"]["ValidationFailure"];
+      403: components["responses"]["OriginFailure"];
+      429: components["responses"]["RateLimitFailure"];
+      500: components["responses"]["InternalFailure"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  verifyPhoneOtp: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VerifyPhoneOtpRequest"];
+      };
+    };
+    responses: {
+      /** @description Session started for the phone */
+      200: {
+        headers: {
+          "Set-Cookie": components["headers"]["SessionCookie"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SessionResponse"];
+        };
+      };
+      400: components["responses"]["ValidationFailure"];
+      401: components["responses"]["AuthenticationFailure"];
+      403: components["responses"]["OriginFailure"];
+      429: components["responses"]["RateLimitFailure"];
+      500: components["responses"]["InternalFailure"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
   signUp: {
     parameters: {
       query?: never;
