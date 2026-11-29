@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -6,7 +7,6 @@ import { Client } from "pg";
 
 import { getE2eDatabaseUrl } from "../src/db/e2e-environment";
 
-let nextPhoneSuffix = 100_000_000;
 let nextClientIp = 20;
 
 const labels = {
@@ -15,8 +15,9 @@ const labels = {
 } as const;
 
 export function nextPhone(): string {
-  nextPhoneSuffix += 1;
-  return "09" + String(nextPhoneSuffix).padStart(9, "0");
+  // Playwright restarts the worker after a failure, so a process-local counter
+  // repeats the same number and the next sign-in hits the one-minute cooldown.
+  return "09" + String(randomInt(100_000_000, 1_000_000_000));
 }
 
 export function canonicalPhone(localPhone: string): string {
@@ -32,16 +33,32 @@ export async function signInWithPhone(
   const copy = labels[locale];
   nextClientIp = (nextClientIp % 200) + 21;
   await page.setExtraHTTPHeaders({ "x-forwarded-for": `192.0.2.${nextClientIp}` });
-  await page.goto(`/${locale}/sign-in`);
-  await page.getByLabel(copy.phone).fill(localPhone);
-  await page.getByRole("button", { name: copy.send }).click();
-  await page.getByLabel(copy.code).fill(await readMockCode(localPhone));
-  await page.getByRole("button", { name: copy.verify }).click();
-  await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
-  if (options.email && !options.localPhone) {
-    await assignEmail(localPhone, options.email);
+  try {
+    await page.goto(`/${locale}/sign-in`);
+    await page.getByLabel(copy.phone).fill(localPhone);
+    await clearMockCode(localPhone);
+    await page.getByRole("button", { name: copy.send }).click();
+    const codeField = page.getByLabel(copy.code);
+    const failure = page.getByRole("alert").filter({ hasText: /.+/ });
+    await expect(codeField.or(failure)).toBeVisible();
+    if (!(await codeField.isVisible())) {
+      throw new Error(
+        `Phone sign-in did not send a code: ${(await failure.allInnerTexts()).join(" ")}`,
+      );
+    }
+    await codeField.fill(await readMockCode(localPhone));
+    await page.getByRole("button", { name: copy.verify }).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/dashboard$`));
+    if (options.email && !options.localPhone) {
+      await assignEmail(localPhone, options.email);
+    }
+    return localPhone;
+  } finally {
+    // This header is for the sign-in request only. Leaving it on the page makes
+    // the browser send it to the asset store, and that cross-origin PUT fails
+    // the preflight because the store does not allow the header.
+    await page.setExtraHTTPHeaders({});
   }
-  return localPhone;
 }
 
 export async function clearMockCode(localPhone: string): Promise<void> {
