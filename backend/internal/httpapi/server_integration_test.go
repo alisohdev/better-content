@@ -68,7 +68,7 @@ func TestContentDNARoutesAuthenticateAndPreserveSnapshotContract(t *testing.T) {
 			_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 		}
 	})
-	session, cookie := openPhoneSession(t, identityService, "09120000001")
+	session, cookie := openPhoneSession(t, database, identityService, "09120000001")
 	cookies := []*http.Cookie{cookie}
 	if len(cookies) != 1 {
 		t.Fatalf("sign-in cookies = %d", len(cookies))
@@ -219,7 +219,7 @@ func TestBeginAssetUploadUsesAuthenticatedWorkspaceAndReturnsPrivateCapability(t
 			_, _ = database.Exec(`DELETE FROM "user" WHERE id = $1`, userID)
 		}
 	})
-	session, sessionCookie := openPhoneSession(t, identityService, "09120000002")
+	session, sessionCookie := openPhoneSession(t, database, identityService, "09120000002")
 	userID = session.User.Id
 	if err := database.QueryRow(`SELECT workspace_id::text FROM workspace_members WHERE user_id = $1`, userID).Scan(&workspaceID); err != nil {
 		t.Fatal(err)
@@ -377,7 +377,7 @@ func TestIdeaAndProductionQueueRoutesUseGoApplicationServices(t *testing.T) {
 			_, _ = database.ExecContext(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 		}
 	})
-	session, cookie := openPhoneSession(t, identityService, "09120000003")
+	session, cookie := openPhoneSession(t, database, identityService, "09120000003")
 	userID = session.User.Id
 	if err := database.QueryRowContext(context.Background(), `SELECT workspace_id::text FROM workspace_members WHERE user_id = $1`, userID).Scan(&workspaceID); err != nil {
 		t.Fatal(err)
@@ -545,12 +545,15 @@ func TestContentGenerationErrorsMapToSafeStatusCodes(t *testing.T) {
 	}
 }
 
-func openPhoneSession(t *testing.T, auth *identity.Service, phone string) (transport.SessionResponse, *http.Cookie) {
+func openPhoneSession(t *testing.T, database *sql.DB, auth *identity.Service, phone string) (transport.SessionResponse, *http.Cookie) {
 	t.Helper()
 	sms := &identity.MemorySMS{}
 	auth.UseSMS(sms)
 	normalized, err := identity.NormalizePhone(phone)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(context.Background(), `DELETE FROM otp_challenges WHERE phone = $1`, normalized); err != nil {
 		t.Fatal(err)
 	}
 	startBody, _ := json.Marshal(transport.StartPhoneOtpRequest{Phone: phone})
